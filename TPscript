@@ -1,0 +1,189 @@
+-- サーバー側テレポートメニュー自動設置スクリプト（loadstring風・自分のゲームテスト用）
+-- 機能：ホームTP + 固定スポット + 盗み中ブロック + 3秒クールダウン + スマホ対応UI
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local ServerScriptService = game:GetService("ServerScriptService")
+local StarterGui = game:GetService("StarterGui")
+
+local player = Players.LocalPlayer
+
+-- 1. RemoteEvent作成（なければ）
+local teleportEvent = ReplicatedStorage:FindFirstChild("TeleportEvent")
+if not teleportEvent then
+    teleportEvent = Instance.new("RemoteEvent")
+    teleportEvent.Name = "TeleportEvent"
+    teleportEvent.Parent = ReplicatedStorage
+end
+
+-- 2. サーバースクリプト作成（上書き）
+local serverScript = ServerScriptService:FindFirstChild("AutoTP_ServerScript")
+if serverScript then serverScript:Destroy() end
+
+serverScript = Instance.new("Script")
+serverScript.Name = "AutoTP_ServerScript"
+serverScript.Parent = ServerScriptService
+
+serverScript.Source = [[
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Players = game:GetService("Players")
+local TeleportEvent = ReplicatedStorage:WaitForChild("TeleportEvent")
+
+local playerHomes = {}
+local lastTP = {}
+local COOLDOWN = 3
+
+local function saveHome(player, character)
+    if character and character:FindFirstChild("HumanoidRootPart") then
+        task.wait(0.5)
+        playerHomes[player.UserId] = character.HumanoidRootPart.CFrame
+    end
+end
+
+Players.PlayerAdded:Connect(function(player)
+    player.CharacterAdded:Connect(function(char)
+        saveHome(player, char)
+    end)
+    if player.Character then saveHome(player, player.Character) end
+end)
+
+Players.PlayerRemoving:Connect(function(player)
+    playerHomes[player.UserId] = nil
+    lastTP[player.UserId] = nil
+end)
+
+local destinations = {
+    Lobby = workspace:FindFirstChild("Lobby"),
+    Spawn1 = workspace:FindFirstChild("Spawn1"),
+    Spawn2 = workspace:FindFirstChild("Spawn2"),
+}
+
+TeleportEvent.OnServerEvent:Connect(function(player, destName)
+    local userId = player.UserId
+    if tick() - (lastTP[userId] or 0) < COOLDOWN then return end
+
+    local character = player.Character
+    if not character or not character:FindFirstChild("HumanoidRootPart") then return end
+
+    -- ブレインロット持ち中ブロック
+    local hasBrainrot = false
+    for _, obj in character:GetChildren() do
+        if obj.Name:lower():find("brainrot") or obj.Name:lower():find("brain") or (obj:IsA("Model") and obj:FindFirstChild("Humanoid")) then
+            hasBrainrot = true
+            break
+        end
+    end
+    if hasBrainrot then return end
+
+    lastTP[userId] = tick()
+
+    local targetCFrame
+    if destName == "Home" then
+        targetCFrame = playerHomes[userId]
+    else
+        local part = destinations[destName]
+        if part then targetCFrame = part.CFrame end
+    end
+
+    if targetCFrame then
+        character:PivotTo(targetCFrame * CFrame.new(0, 5, 0))
+    end
+end)
+]]
+
+-- 3. UIをStarterGuiに設置（全員に配布）
+local screenGui = StarterGui:FindFirstChild("TeleportMenu")
+if screenGui then screenGui:Destroy() end
+
+screenGui = Instance.new("ScreenGui")
+screenGui.Name = "TeleportMenu"
+screenGui.ResetOnSpawn = false
+screenGui.IgnoreGuiInset = true
+screenGui.DisplayOrder = 10
+
+-- 開閉ボタン
+local openBtn = Instance.new("TextButton")
+openBtn.Name = "OpenButton"
+openBtn.Size = UDim2.new(0,80,0,80)
+openBtn.Position = UDim2.new(1,-90,1,-90)
+openBtn.Text = "🚀"
+openBtn.TextScaled = true
+openBtn.BackgroundColor3 = Color3.fromRGB(0,120,255)
+openBtn.Font = Enum.Font.GothamBold
+openBtn.Parent = screenGui
+
+-- メニューフレーム
+local frame = Instance.new("Frame")
+frame.Name = "MenuFrame"
+frame.Size = UDim2.new(0,280,0,380)
+frame.Position = UDim2.new(1,-300,0.5,-190)
+frame.BackgroundColor3 = Color3.fromRGB(30,30,30)
+frame.BackgroundTransparency = 0.2
+frame.Visible = false
+frame.Parent = screenGui
+
+-- 角丸
+Instance.new("UICorner", frame).CornerRadius = UDim.new(0,12)
+Instance.new("UICorner", openBtn).CornerRadius = UDim.new(0,12)
+
+-- ボタン作成関数
+local function addBtn(name, text, y)
+    local btn = Instance.new("TextButton")
+    btn.Name = name
+    btn.Size = UDim2.new(1,-20,0,60)
+    btn.Position = UDim2.new(0,10,0,y)
+    btn.Text = text
+    btn.TextScaled = true
+    btn.BackgroundColor3 = Color3.fromRGB(0,170,255)
+    btn.Font = Enum.Font.GothamBold
+    btn.Parent = frame
+    Instance.new("UICorner", btn).CornerRadius = UDim.new(0,8)
+    return btn
+end
+
+addBtn("ToHome", "🏠 ホームへ", 10)
+addBtn("ToLobby", "🏛️ Lobbyへ", 80)
+addBtn("ToSpawn1", "🌟 Spawn1へ", 150)
+addBtn("ToSpawn2", "⚡ Spawn2へ", 220)
+
+-- 閉じるボタン
+local closeBtn = Instance.new("TextButton")
+closeBtn.Name = "CloseButton"
+closeBtn.Size = UDim2.new(0,50,0,50)
+closeBtn.Position = UDim2.new(1,-60,0,10)
+closeBtn.Text = "✕"
+closeBtn.TextScaled = true
+closeBtn.BackgroundColor3 = Color3.fromRGB(255,50,50)
+closeBtn.Parent = frame
+Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(0,10)
+
+-- LocalScriptで制御
+local localScript = Instance.new("LocalScript")
+localScript.Parent = screenGui
+
+localScript.Source = [[
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local teleportEvent = ReplicatedStorage:WaitForChild("TeleportEvent")
+
+local gui = script.Parent
+local openBtn = gui.OpenButton
+local frame = gui.MenuFrame
+
+openBtn.MouseButton1Click:Connect(function()
+    frame.Visible = true
+end)
+
+frame.CloseButton.MouseButton1Click:Connect(function()
+    frame.Visible = false
+end)
+
+frame.ToHome.MouseButton1Click:Connect(function() teleportEvent:FireServer("Home") frame.Visible = false end)
+frame.ToLobby.MouseButton1Click:Connect(function() teleportEvent:FireServer("Lobby") frame.Visible = false end)
+frame.ToSpawn1.MouseButton1Click:Connect(function() teleportEvent:FireServer("Spawn1") frame.Visible = false end)
+frame.ToSpawn2.MouseButton1Click:Connect(function() teleportEvent:FireServer("Spawn2") frame.Visible = false end)
+]]
+
+screenGui.Parent = StarterGui
+
+print("🚀 サーバー側テレポートメニューが自動設置されました！（自分のゲームテスト用）")
+print("右下の🚀ボタンでメニュー開けます。WorkspaceにLobby/Spawn1/Spawn2のPart置くと固定TP可能！")
